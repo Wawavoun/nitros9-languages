@@ -14,7 +14,10 @@ if [ -z "${NITROS9_C_LIBS_DIR:-}" ]; then
         echo 'Canonical libc checkout has local changes' >&2; exit 1;
     }
     if ! git -C "$lib_source" cat-file -e "$lib_revision^{commit}" 2>/dev/null; then
-        git -C "$lib_source" fetch --depth 1 origin "$lib_revision" >&2
+        # The setbase fix is kept in a branch of this fork (nitros9-c-libs-setbase-fix)
+        git -C "$lib_source" fetch --depth 1 origin "$lib_revision" >&2 ||
+        git -C "$lib_source" fetch --depth 1 \
+            https://github.com/Wawavoun/nitros9-languages.git "$lib_revision" >&2
     fi
     git -C "$lib_source" checkout --detach "$lib_revision" >&2
 fi
