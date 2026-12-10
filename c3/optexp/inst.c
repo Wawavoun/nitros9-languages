@@ -98,7 +98,7 @@ instruction *insins(instruction *ins, char *mnem, char *args, label **l)
 		{
 			i->itype |= (BRANCH | LONG | (mnemtp - bratab));
 			strcpy(i->mnem, *mnemtp);
-			parse(LABEL, args, args, &argl);
+			optparse(LABEL, args, args, &argl);
 			lp = findlabel(args);
 			if (mnemtp == bratab)
 			{

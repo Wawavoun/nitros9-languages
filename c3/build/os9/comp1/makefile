@@ -12,7 +12,7 @@ INCS	= -v=../../../comp -v=../../../include
 CPPFLAGS += -DMKIL
 
 BINARY	= c3comp1
-OBJS	= build.r cmain.r declare.r emit.r get.r inits.r lex.r \
+OBJS	= build.r cmain.r declare.r fltcon.r fltlex.r emit.r get.r inits.r lex.r \
 	  local.r misc.r optim.r regscont.r stats.r treeutil.r \
 	  ilwrite.r ilemit.r
 

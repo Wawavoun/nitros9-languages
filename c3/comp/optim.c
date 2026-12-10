@@ -213,7 +213,7 @@ doop:				tree->op=CONST;
 					double *p;
 
 					if (p = lhs->val.dp)  /* don't bother if zero */
-						*p = -*p;	   /* can only be NEG */
+						fltneg(p);	   /* can only be NEG */
 					release(tree);
 					tree = lhs;
 				}
@@ -788,7 +788,7 @@ fixl:
 				case DOUBLE:
 					if (node->op == CONST) {
 						dblptr = (DBLETYPE *) grab(DOUBLESIZE);
-						*dblptr = node->val.num;
+						fltltod((long) node->val.num,dblptr);
 fixf:
 						node->val.dp = dblptr;
 						node->op = FCONST;
@@ -841,7 +841,7 @@ fixint:
 				case DOUBLE:
 					if (node->op == LCONST) {
 						dblptr = (DBLETYPE *) grab(DOUBLESIZE);
-						*dblptr = *node->val.lp;
+						fltltod(*node->val.lp,dblptr);
 						goto fixf;
 					}
 					op=LTOD;
@@ -870,7 +870,7 @@ fixint:
 				case UNSIGN:
 				case INT:
 					if (node->op==FCONST) {
-						node->val.num = *(double *)(node->val.sp);
+						node->val.num = fltdtol(node->val.dp);
 						goto fixint;
 					}
 					op=DTOI;
@@ -880,7 +880,7 @@ fixint:
 #ifdef DEBUG
 /*fprintf(stderr,"**cvt: dtol start\n");*/
 #endif
-						*node->val.lp = *node->val.dp;
+						*node->val.lp = fltdtol(node->val.dp);
 #ifdef DEBUG
 /*fprintf(stderr,"**cvt: dtol end\n");*/
 #endif

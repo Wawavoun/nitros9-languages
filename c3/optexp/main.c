@@ -187,8 +187,8 @@ void optimise(void)
 		if (*p == '\0' || *p == '*')
 			continue;
 
-		p = parse(LABEL, lab, p, &globflag);
-		p = parse(MNEM, mnem, p, &globflag);
+		p = optparse(LABEL, lab, p, &globflag);
+		p = optparse(MNEM, mnem, p, &globflag);
 		while (*p == ' ' || *p == '\t')
 			++p;
 
@@ -263,7 +263,7 @@ void optimise(void)
 			}
 			if (*mnem)
 			{
-				parse(ARGS, args, p, &globflag);
+				optparse(ARGS, args, p, &globflag);
 				if (insins((instruction *)&ilist, mnem, args, &l))
 				{
 					optim((instruction *)ilist.pred);

@@ -11,7 +11,7 @@ INCS	= -v=../../../comp -v=../../../include
 # codegen.  Mirrors build/unix/comp2.
 BINARY	= c3comp2
 OBJS	= cmain2.r cmain2b.r cmain2c.r ilread.r codgen.r emit.r tranexp.r optim.r local.r bool.r longs.r \
-	  regscont.r floats.r misc.r treeutil.r
+	  regscont.r fltcon.r floats.r misc.r treeutil.r
 
 $(BINARY):	$(OBJS)
 	$(OS9LINK)

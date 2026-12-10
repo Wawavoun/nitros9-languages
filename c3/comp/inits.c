@@ -214,7 +214,7 @@ err:
     else switch (p->op) {
 #ifdef  DOFLOATS
             case FCONST:
-                if (type == FLOAT) *p->val.fp = *p->val.dp;
+                if (type == FLOAT) fltdtof(p->val.dp,p->val.fp);
 #endif
             case CONST:
             case LCONST:

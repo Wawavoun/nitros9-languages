@@ -2,7 +2,10 @@
 /* #include "../rma/ctype.h" */
 #include <ctype.h>
 
-char *parse(int type, register char *s, register char *p, int *globflag)
+/* Not named parse(): the C library has a static parse() in pwent.c, the
+   assembler filter exports static functions too, and lwlink then bound the
+   calls here to the library one (endless loop on the first label). */
+char *optparse(int type, register char *s, register char *p, int *globflag)
 {
 	int             size;
 

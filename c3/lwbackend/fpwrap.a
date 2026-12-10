@@ -19,6 +19,9 @@
 * (Y) before each call and restore it after.  FPREG is reached via a saved-on-
 * stack pointer (jsr [n,s]) so X stays free for the result buffer.
 *
+* U holds the caller's register variable: a helper that loads U for the ROM
+* saves it on entry and restores it on return.
+*
 * c3 conventions (from the original cfloats.a):
 *   binary  : op1 pushed on the stack (via _dstack), X->op2; op1 is cleaned off
 *   monadic : X->operand
@@ -38,6 +41,11 @@ FFIXD equ $18
 FFLTS equ $24
 FFLTD equ $26
 FMOV  equ $9a
+
+* FPCB control bytes: fpinit.a's round-to-nearest, and round-toward-zero for
+* the double -> integer conversions (C truncates)
+CTLRN equ $29
+CTLRZ equ $2b
 
 * _dstack - push the 8-byte double at X onto the stack (sets up op1).  No FP.
 _dstack: leas -8,s
@@ -82,9 +90,9 @@ _dmove1: puls u
  rts
 
 * ---- dyadic: op1 on stack, X->op2, result -> _flacc -------------------------
-* common frame after the 5 pushes:
-*   0:databar 2:fpreg 4:&fpcb 6:&flacc 8:op2 10:ret 12:op1[8]
-_dadd: pshs x
+* common frame after the 6 pushes:
+*   0:databar 2:fpreg 4:&fpcb 6:&flacc 8:op2 10:caller U 12:ret 14:op1[8]
+_dadd: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -92,7 +100,7 @@ _dadd: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
- leau 12,s
+ leau 14,s
  ldy 8,s
  ldx 6,s
  ldd 4,s
@@ -100,12 +108,13 @@ _dadd: pshs x
  fcb FADD
  ldy ,s
  ldx 6,s
- ldd 10,s
- std 18,s
- leas 18,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
  rts
 
-_dsub: pshs x
+_dsub: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -113,7 +122,7 @@ _dsub: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
- leau 12,s
+ leau 14,s
  ldy 8,s
  ldx 6,s
  ldd 4,s
@@ -121,12 +130,13 @@ _dsub: pshs x
  fcb FSUB
  ldy ,s
  ldx 6,s
- ldd 10,s
- std 18,s
- leas 18,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
  rts
 
-_dmul: pshs x
+_dmul: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -134,7 +144,7 @@ _dmul: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
- leau 12,s
+ leau 14,s
  ldy 8,s
  ldx 6,s
  ldd 4,s
@@ -142,12 +152,13 @@ _dmul: pshs x
  fcb FMUL
  ldy ,s
  ldx 6,s
- ldd 10,s
- std 18,s
- leas 18,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
  rts
 
-_ddiv: pshs x
+_ddiv: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -155,7 +166,7 @@ _ddiv: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
- leau 12,s
+ leau 14,s
  ldy 8,s
  ldx 6,s
  ldd 4,s
@@ -163,20 +174,21 @@ _ddiv: pshs x
  fcb FDIV
  ldy ,s
  ldx 6,s
- ldd 10,s
- std 18,s
- leas 18,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
  rts
 
 * ---- compare: op1 on stack, X->op2; result in CC (signed), X preserved ------
-* frame after 4 pushes: 0:databar 2:fpreg 4:&fpcb 6:op2 8:ret 10:op1[8]
-_dcmpr: pshs x
+* frame after 5 pushes: 0:databar 2:fpreg 4:&fpcb 6:op2 8:caller U 10:ret 12:op1[8]
+_dcmpr: pshs u,x
  leax _fpcb,y
  pshs x
  ldx _fpreg,y
  pshs x
  pshs y
- leau 10,s
+ leau 12,s
  ldy 6,s
  ldd 4,s
  ldx #$0011
@@ -197,14 +209,16 @@ dcmlt ldb #$ff
 dcmeq clrb
 dcmsav stb _flacc,y
  ldx 6,s
- ldd 8,s
- std 16,s
- leas 16,s
+ ldu 8,s
+ ldd 10,s
+ std 18,s
+ leas 18,s
  lda _flacc,y
  rts
 
 * ---- monadic / conversions: X->operand (or D), result -> _flacc -------------
 * frame after 5 pushes: 0:databar 2:fpreg 4:&fpcb 6:&flacc 8:arg 10:ret
+* (_dtof and _ftod also save the caller's U: 10:caller U 12:ret)
 _dneg: pshs x
  leax _flacc,y
  pshs x
@@ -292,12 +306,16 @@ _dtoi: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
+ lda #CTLRZ
+ sta _fpcb,y
  ldy 8,s
  ldx 6,s
  ldd 4,s
  jsr [2,s]
  fcb FFIXS
  ldy ,s
+ lda #CTLRN
+ sta _fpcb,y
  ldd _flacc,y
  leas 10,s
  rts
@@ -311,18 +329,22 @@ _dtol: pshs x
  ldx _fpreg,y
  pshs x
  pshs y
+ lda #CTLRZ
+ sta _fpcb,y
  ldy 8,s
  ldx 6,s
  ldd 4,s
  jsr [2,s]
  fcb FFIXD
  ldy ,s
+ lda #CTLRN
+ sta _fpcb,y
  ldx 6,s
  leas 10,s
  rts
 
 * _dtof - double (X->) -> single, in _flacc (4 bytes).  FMOV src=double dst=single.
-_dtof: pshs x
+_dtof: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -338,11 +360,12 @@ _dtof: pshs x
  fcb FMOV
  ldy ,s
  ldx 6,s
- leas 10,s
+ ldu 10,s
+ leas 12,s
  rts
 
 * _ftod - single (X->) -> double, in _flacc (8 bytes).  FMOV src=single dst=double.
-_ftod: pshs x
+_ftod: pshs u,x
  leax _flacc,y
  pshs x
  leax _fpcb,y
@@ -358,13 +381,14 @@ _ftod: pshs x
  fcb FMOV
  ldy ,s
  ldx 6,s
- leas 10,s
+ ldu 10,s
+ leas 12,s
  rts
 
 * ---- in-place increment / decrement: X->value, *X = *X +/- 1 ----------------
-* frame after 4 pushes: 0:&fpcb 2:fpreg 4:databar 6:valptr 8:ret
+* frame after 5 pushes: 0:&fpcb 2:fpreg 4:databar 6:valptr 8:caller U 10:ret
 * (result buffer X = arg1 ptr U = the same in-place location)
-_dinc: pshs x
+_dinc: pshs u,x
  pshs y
  ldx _fpreg,y
  pshs x
@@ -378,10 +402,11 @@ _dinc: pshs x
  fcb FADD
  ldy 4,s
  ldx 6,s
- leas 8,s
+ ldu 8,s
+ leas 10,s
  rts
 
-_ddec: pshs x
+_ddec: pshs u,x
  pshs y
  ldx _fpreg,y
  pshs x
@@ -395,11 +420,12 @@ _ddec: pshs x
  fcb FSUB
  ldy 4,s
  ldx 6,s
- leas 8,s
+ ldu 8,s
+ leas 10,s
  rts
 
 * float in-place +/- 1: single precision (local single-precision FPCB)
-_finc: pshs x
+_finc: pshs u,x
  pshs y
  ldx _fpreg,y
  pshs x
@@ -413,10 +439,11 @@ _finc: pshs x
  fcb FADD
  ldy 4,s
  ldx 6,s
- leas 8,s
+ ldu 8,s
+ leas 10,s
  rts
 
-_fdec: pshs x
+_fdec: pshs u,x
  pshs y
  ldx _fpreg,y
  pshs x
@@ -430,7 +457,8 @@ _fdec: pshs x
  fcb FSUB
  ldy 4,s
  ldx 6,s
- leas 8,s
+ ldu 8,s
+ leas 10,s
  rts
 
 fpone  fcb $3f,$f0,$00,$00,$00,$00,$00,$00   IEEE double 1.0

@@ -344,7 +344,7 @@ void dolongs(int op, int *arg)
 }
 
 #ifdef  DOFLOATS
-void dofloats(int op, register long arg)
+void dofloats(int op, register argword arg)   /* argword, as gen() passes it */
 {
     switch (op) {
         case FCONST:    getcon((int *)arg,4); break;

@@ -278,7 +278,8 @@ expnode *rdexpr(void)
                 hi = ilrint();
                 lo = ilrint();
                 lp = (long *) grab(sizeof(long));
-                *lp = ((long) hi << 16) | (lo & 0xffff);
+                /* mask as a long: a 16-bit (lo & 0xffff) would sign-extend */
+                *lp = ((long) hi << 16) | ((long) lo & 0xffffL);
                 n->val.lp = lp;
                 n->size = LONGSIZE;
                 break;

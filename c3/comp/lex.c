@@ -18,7 +18,6 @@
 #include "il.h"
 
 static int numshf(char *);
-static double normaliz(char *);
 
 #define     isdigit(c)  (chartab[c]==DIGIT)
 
@@ -31,9 +30,6 @@ typedef union {
 #endif
 } numptrs;
 
-#ifdef  DOFLOATS
-extern double atoftbl[];
-#endif
 direct int stringlen;
 static int strtempid;        /* pass-1 string temp-id; pass 2 maps it to a label */
 
@@ -110,7 +106,7 @@ fprintf(stderr,"getsym: symval=%04X, *longp=%08lX\n",symval,*longp);
 #ifdef  DOFLOATS
                 case DOUBLE:
                     dblp = (double *) grab(sizeof(double));
-                    *dblp = *np.dp;
+                    fltcpy((char *) dblp,(char *) np.dp);
                     symval = (argword) dblp;
                     sym = FCONST;
                     break;
@@ -442,13 +438,11 @@ int hash(register char *word)
 int number(int type, register numptrs np)
 {
     long i;
-    double n, scale(), normaliz();
+    char n[8];              /* the digits as an 8-byte big-endian integer */
     int exp, esign, digcount = 0;
-    register char *cp;
 
     i = 0;
-    n = 0;
-    cp = (char *) &n;
+    for (exp = 0; exp < 8; exp++) n[exp] = 0;
 
     if (type == DOUBLE) goto fraction;
 
@@ -488,7 +482,7 @@ retlong:
 
     /* here all types still possible; collect in 8 byte integer */
     while (isdigit(curch)) {
-        if (addin((char *)&n,curch)) { /* overflow */
+        if (addin(n,curch)) { /* overflow */
             getch();
             return 0;
         }
@@ -504,7 +498,7 @@ retlong:
             getch();
 fraction:
             while (isdigit(curch)) {
-                if (addin((char *)&n,curch)) { /* overflow */
+                if (addin(n,curch)) { /* overflow */
                     getch();
                     return 0;
                 }
@@ -512,8 +506,6 @@ fraction:
                 ++digcount;
             }
         }
-
-        n = normaliz((char *)&n);
 
         if (curch=='E' || curch=='e') {
             esign=1;
@@ -537,7 +529,7 @@ fraction:
             digcount= -digcount;
             esign=1;
         } else esign=0;
-        *np.dp = scale(n,digcount,esign);
+        fltdec(n,digcount,esign,np.dp);
         return DOUBLE;
     }
 
@@ -555,7 +547,7 @@ fraction:
         long hi, lo;
         int k;
 
-        nb = (char *) &n;
+        nb = n;
         hi = lo = 0;
         for (k = 0; k < 4; k++) hi = (hi << 8) | (nb[k]     & 0xFF);
         for (k = 4; k < 8; k++) lo = (lo << 8) | (nb[k]     & 0xFF);
@@ -575,64 +567,6 @@ fraction:
     }
 }
 
-#ifndef SPLIT
-double scale(double n, int power, int esign)
-{
-        double scale0();
-
-        if (power > 9)
-                n = scale0(n,(power / 10) + 9,esign);
-
-        return scale0(n, power % 10, esign);
-}
-
-double scale0(double n, int power, int esign)
-{
-
-        if (power) {
-                double *p;
-
-                p = atoftbl;
-                p += power;
-                return (esign ? n * *p
-                              : n / *p);
-        }
-        return n;
-}
-/*
-char atoftbl[] = {
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80,
-  0x20,0x00,0x00,0x00,0x00,0x00,0x00,0x84,
-  0x48,0x00,0x00,0x00,0x00,0x00,0x00,0x87,
-  0x7A,0x00,0x00,0x00,0x00,0x00,0x00,0x8A,
-  0x1C,0x40,0x00,0x00,0x00,0x00,0x00,0x8E,
-  0x43,0x50,0x00,0x00,0x00,0x00,0x00,0x91,
-  0x74,0x24,0x00,0x00,0x00,0x00,0x00,0x94,
-  0x18,0x96,0x80,0x00,0x00,0x00,0x00,0x98,
-  0x3E,0xBC,0x20,0x00,0x00,0x00,0x00,0x9B,
-  0x6E,0x6B,0x28,0x00,0x00,0x00,0x00,0x9E,
-  0x15,0x02,0xF9,0x00,0x00,0x00,0x00,0xA2,
-  0x2D,0x78,0xEB,0xC5,0xAC,0x62,0x00,0xC3,
-  0x49,0xF2,0xC9,0xCD,0x04,0x67,0x4F,0xE4,
-};
-*/
-
-double atoftbl[] = {
-        1,
-        10,
-        100,
-        1000,
-        10000,
-        1.000000e+05 ,
-        1.000000e+06,
-        1.000000e+07,
-        1.000000e+08,
-        1.000000e+09,
-        1.000000e+10,
-        1.000000e+20,
-        1.000000e+30,
-};
-#endif
 #else
 int number(register long *np)
 {
@@ -895,23 +829,6 @@ int isoct(int c)
 int ishex(int c)
 {
         return ( isdigit(c) ||  ((c &=0x5f) >='A' && c<='F')) ? c : 0;
-}
-
-static double normaliz(char n[])
-{
-    /*
-     * n[] is the parsed digits as an 8-byte big-endian integer (n[0] most
-     * significant), built by addin().  Sum it into a double byte by byte so it
-     * is independent of host `long` width - the original `n[0]*2^32 + n[1]`
-     * aliased n as two 32-bit longs, which over-reads on a 64-bit host (where
-     * long is 64-bit), producing garbage.
-     */
-    register int i;
-    double v;
-
-    v = 0.0;
-    for (i = 0; i < 8; i++) v = v * 256.0 + (n[i] & 0xFF);
-    return v;
 }
 
 int addin(register char n[], int c)

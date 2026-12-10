@@ -11,7 +11,7 @@ vpath %.h ../../../comp
 CFLAGS += -DMKIL
 
 BINARY	= c3comp1
-OBJS	= build.o cmain.o declare.o emit.o get.o inits.o lex.o local.o \
+OBJS	= build.o cmain.o declare.o fltcon.o fltlex.o emit.o get.o inits.o lex.o local.o \
 	misc.o optim.o regscont.o stats.o treeutil.o ilwrite.o ilemit.o
 
 $(BINARY):	$(OBJS)

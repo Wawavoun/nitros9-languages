@@ -68,7 +68,7 @@ char regname(int);
 void transfer(int, int);
 void dolongs();          /* int/argword pun arg: empty parens to suppress coercion */
 #ifdef DOFLOATS
-void dofloats();         /* long param fed an argword: empty parens, no coercion */
+void dofloats();         /* argword pun arg: empty parens, no coercion */
 #endif
 void getcon(int *, int);
 void mwsyscall(char *);
@@ -97,6 +97,16 @@ void olbl(int);
 void on(char *);
 int modstk(int);
 void nlabel(char *, int);
+
+/* fltcon.c */
+#ifdef DOFLOATS
+void fltdec(char *, int, int, DBLETYPE *);
+void fltltod(long, DBLETYPE *);
+long fltdtol(DBLETYPE *);
+void fltdtof(DBLETYPE *, FLOATYPE *);
+void fltneg(DBLETYPE *);
+void fltcpy(char *, char *);
+#endif
 
 /* declare.c */
 void extdef(void);

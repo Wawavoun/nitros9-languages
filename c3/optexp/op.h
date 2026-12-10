@@ -128,13 +128,13 @@ extern DIRECT int dbflag, level2flag;
  * No-argument functions use the ANSI (void) form in both prototype and
  * definition; c3 accepts (void) for an empty parameter list.
  *
- * error() and parse() keep their fixed four / four parameter shapes from their
+ * error() and optparse() keep their fixed four / four parameter shapes from their
  * definitions: error()/debug() are the classic "poor man's varargs" idiom that
  * forwards all trailing char* slots to fprintf (the format string decides how
- * many are read), and parse()'s fourth argument is dereferenced only for a
+ * many are read), and optparse()'s fourth argument is dereferenced only for a
  * LABEL parse.  Call sites pass the full argument count to match.
  */
-char           *parse(int, char *, char *, int *);
+char           *optparse(int, char *, char *, int *);
 char           *newarg(int);
 char           *grab(unsigned);
 char           *newbra(char *);
