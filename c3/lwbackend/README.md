@@ -34,6 +34,7 @@ c3prep | c3comp | c3optx | c3lw.awk | lwasm --format=obj | lwlink --format=os9
 | `fpwrap.a` | The float/double helpers the compiler calls, over the MC6839 IEEE package (FPO9) |
 | `fpinit.a` / `fpdummy.a` | `_fpinit`/`_fpterm`, built as standalone `fpinit.o` (link FPO9 at startup) and `fpdummy.o` (no-op); every link names exactly one |
 | `MC6839.md` | MC6839 linkage design and ABI |
+| `fpuwrap.a` / `fpuinit.a` | The same two for the EC-6809 Am9512 chip at `$EED0`: `+ - * /` on the chip, FPO9 for the rest; link with `-l=clibfpu.l` |
 | `fpbench/` | Checks every `fpwrap.a` helper against the real MC6839 ROM on `usim09batch` |
 
 ## Usage

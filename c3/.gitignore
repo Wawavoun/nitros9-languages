@@ -11,6 +11,8 @@ lwbackend/libcobj/
 lwbackend/crt0.o
 lwbackend/fpdummy.o
 lwbackend/fpinit.o
+lwbackend/fpuinit.o
+lwbackend/libc3lwfpu.a
 lwbackend/libc3.a
 lwbackend/libc3lw.a
 

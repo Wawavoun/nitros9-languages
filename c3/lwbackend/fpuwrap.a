@@ -1,0 +1,744 @@
+* fpuwrap.a - c3 floating-point helpers over the Am9512 chip and the MC6839.
+*
+* Same entries and same conventions as fpwrap.a (read its header first). The
+* differences:
+*   _dadd _dsub _dmul _ddiv   computed by the Am9512 when _fpuok is not 0
+*   _dcmpr _dneg _itod _utod  short 6809 code, no package call
+*   everything else           FPO9, as in fpwrap.a
+*
+* FPO9 is still needed. It also takes over an operation when:
+*   - an operand is 0, denormal, infinite or NaN (the chip only knows normal
+*     numbers), or the chip reports overflow, underflow or divide by zero
+*   - another process is using the chip (FPLOCK): nobody waits
+*   - no chip answered the test made by _fpuini at the start of the program
+*
+* EC-6809: Am9512 at $EED0, PAUSE wired to MRDY, no interrupt. The data
+* register is never touched while the chip is busy: PAUSE would hold the CPU
+* longer than the 6809 allows (10 us).
+*
+* Every read of the chip stretches E by 1 to 3 us. The 6850 console takes its
+* baud clock from E, directly (JP6 = E, 115200) or through the VIA (JP6 = CB1,
+* 19200), so many reads can damage the character being sent: a lost line feed
+* prints a line over the one before. Write returns while the last characters
+* of a line are still in the 6850, 1 ms at 19200. So: no read during the first
+* 500 us of an operation, then one every 60 us. The 68681 ports have their
+* own crystal.
+*
+* The chip is shared by all the processes, so the lock is in memory that all
+* of them see: I/O RAM page 0, free bytes $EA40-$EA42 (the I/O EPROM uses
+* $EA00-$EA2F and grows its frames down from $EBFF).
+*
+* fpuinit.a calls _fpuini, so a program that links fpuinit.a also gets this
+* file instead of fpwrap.a.
+
+ psect fpuwrap_a,0,0,0,0,0
+
+FPDATA equ $EED0                data
+FPCMD  equ $EED1                command (write), status (read)
+FPSIG  equ $EA40                $9512 once FPLOCK is set up
+FPLOCK equ $EA42                1 = chip free, 0 = in use
+FPERR  equ $0e                  status: divide by zero, underflow, overflow
+
+ vsect
+_fpuok: rmb 1 not 0 = use the Am9512
+ endsect
+
+FADD  equ $00
+FSUB  equ $02
+FMUL  equ $04
+FDIV  equ $06
+FCMP  equ $8a
+FFIXS equ $16
+FFIXD equ $18
+FFLTD equ $26
+FMOV  equ $9a
+
+* FPCB control bytes: fpinit.a's round-to-nearest, and round-toward-zero for
+* the double -> integer conversions (C truncates)
+CTLRN equ $29
+CTLRZ equ $2b
+
+* _dstack - push the 8-byte double at X onto the stack (sets up op1).  No FP.
+_dstack: leas -8,s
+ ldd 8,s
+ std ,s
+ ldd ,x
+ std 2,s
+ ldd 2,x
+ std 4,s
+ ldd 4,x
+ std 6,s
+ ldd 6,x
+ std 8,s
+ rts
+
+* _dmove / _fmove - verbatim copy (8 / 4 bytes) from X to the 'to' pointer on
+* the stack (2,s); the 'to' slot is cleaned and X returns -> 'to'.  No FP - a
+* raw byte copy, so IEEE-safe.  (From the original cfloats.a.)
+_fmove: pshs u
+ ldu 4,s
+ exg x,u
+ ldd ,u
+ std ,x
+ ldd 2,u
+ std 2,x
+ bra _dmove1
+
+_dmove: pshs u
+ ldu 4,s
+ exg x,u
+ ldd ,u
+ std ,x
+ ldd 2,u
+ std 2,x
+ ldd 4,u
+ std 4,x
+ ldd 6,u
+ std 6,x
+_dmove1: puls u
+ puls b,a
+ std ,s
+ rts
+
+* ---- the Am9512 ------------------------------------------------------------
+* fpchip - compute op1 OP op2 with the chip.
+* In: B = command, X->op2, stack 0:own return 2:ret 4:op1[8].
+* Done: returns to 2,s with op1 cleaned off, X->_flacc, U and Y kept.
+* Not done: returns to its caller with X, U, Y and the stack unchanged.
+fpcno1 puls b
+fpcno rts
+
+fpchip: tst _fpuok,y
+ beq fpcno
+ pshs b
+* 0:command 1:own return 3:ret 5:op1[8]
+* both exponents must be 1 to 2046
+ ldd 5,s
+ anda #$7f
+ andb #$f0
+ subd #$0010
+ cmpd #$7fe0
+ bhs fpcno1
+ ldd ,x
+ anda #$7f
+ andb #$f0
+ subd #$0010
+ cmpd #$7fe0
+ bhs fpcno1
+ lsr >FPLOCK      one instruction: bit 0 goes to C and 0 is left
+ bcc fpcno1       in use
+* low byte first, op1 then op2
+ lda 12,s
+ sta >FPDATA
+ lda 11,s
+ sta >FPDATA
+ lda 10,s
+ sta >FPDATA
+ lda 9,s
+ sta >FPDATA
+ lda 8,s
+ sta >FPDATA
+ lda 7,s
+ sta >FPDATA
+ lda 6,s
+ sta >FPDATA
+ lda 5,s
+ sta >FPDATA
+ lda 7,x
+ sta >FPDATA
+ lda 6,x
+ sta >FPDATA
+ lda 5,x
+ sta >FPDATA
+ lda 4,x
+ sta >FPDATA
+ lda 3,x
+ sta >FPDATA
+ lda 2,x
+ sta >FPDATA
+ lda 1,x
+ sta >FPDATA
+ lda ,x
+ sta >FPDATA
+ puls b
+ stb >FPCMD
+ pshs x
+ leax _flacc,y
+* Leave the chip alone for 500 us, then look every 60 us: see the header
+ ldb #115
+fpcdly decb
+ brn fpcdly
+ bne fpcdly
+fpcwt ldb >FPCMD
+ bpl fpcend
+ ldb #20
+fpcgap decb
+ bne fpcgap
+ bra fpcwt
+fpcend bitb #FPERR
+ bne fpcerr
+* high byte first
+ lda >FPDATA
+ ldb >FPDATA
+ std ,x
+ lda >FPDATA
+ ldb >FPDATA
+ std 2,x
+ lda >FPDATA
+ ldb >FPDATA
+ std 4,x
+ lda >FPDATA
+ ldb >FPDATA
+ std 6,x
+ lda #1
+ sta >FPLOCK
+* 0:op2 2:own return 4:ret 6:op1[8]
+ ldd 4,s
+ std 12,s
+ leas 12,s
+ rts
+fpcerr lda #1
+ sta >FPLOCK
+ puls x
+ rts
+
+* _fpuini - look for the chip, set _fpuok. Called by _fpinit, in fpuinit.a.
+* The I/O RAM has random contents after power-up: FPSIG tells that FPLOCK is
+* valid. A process killed during an operation leaves the chip locked. A
+* living one holds it for about 2 ms of its own time, so a lock seen busy 64
+* ticks in a row is a lost one, and is taken over.
+_fpuini: clr _fpuok,y
+ ldx #$9512
+ pshs cc
+ orcc #$50
+ cmpx >FPSIG
+ beq fpi10
+ stx >FPSIG
+ lda #1
+ sta >FPLOCK
+fpi10 puls cc
+ cmpx >FPSIG
+ bne fpi90        no I/O RAM, no lock: do not use the chip
+ ldb #64
+fpi20 lsr >FPLOCK
+ bcs fpi30
+ pshs b,y
+ ldx #2           to the next tick (1 would only yield)
+ os9 F$Sleep
+ puls b,y
+ decb
+ bne fpi20
+ clr >FPLOCK      lost lock: ours now
+* test: 1 - 3 = -2
+fpi30 bsr fpiwt
+ bcs fpi80
+ leax fpitst,pcr
+ ldb #16
+fpi40 lda ,x+
+ sta >FPDATA
+ decb
+ bne fpi40
+ lda #$2a
+ sta >FPCMD
+ bsr fpiwt
+ bcs fpi80
+ ldb #8
+fpi50 lda >FPDATA
+ cmpa ,x+
+ bne fpi80
+ decb
+ bne fpi50
+ inc _fpuok,y
+fpi80 lda #1
+ sta >FPLOCK
+fpi90 rts
+
+* wait for the end of BUSY, 40 ms at most. C = 1: still busy. X kept.
+fpiwt pshs x
+ ldx #5000
+fpiw10 tst >FPCMD
+ bpl fpiw20       TST leaves C alone: clear it below
+ leax -1,x
+ bne fpiw10
+ orcc #$01
+ puls x,pc
+fpiw20 andcc #$fe
+ puls x,pc
+
+* 1.0 and 3.0 low byte first, then -2.0 high byte first
+fpitst fcb $00,$00,$00,$00,$00,$00,$f0,$3f
+ fcb $00,$00,$00,$00,$00,$00,$08,$40
+ fcb $c0,$00,$00,$00,$00,$00,$00,$00
+
+* ---- dyadic: op1 on stack, X->op2, result -> _flacc -------------------------
+* common frame after the 6 pushes:
+*   0:databar 2:fpreg 4:&fpcb 6:&flacc 8:op2 10:caller U 12:ret 14:op1[8]
+_dadd: ldb #$29   chip command, a + b
+ lbsr fpchip    comes back only if the chip did not do it
+ pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ leau 14,s
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FADD
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
+ rts
+
+_dsub: ldb #$2a   chip command, a - b
+ lbsr fpchip    comes back only if the chip did not do it
+ pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ leau 14,s
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FSUB
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
+ rts
+
+_dmul: ldb #$2b   chip command, a * b
+ lbsr fpchip    comes back only if the chip did not do it
+ pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ leau 14,s
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FMUL
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
+ rts
+
+_ddiv: ldb #$2c   chip command, a / b
+ lbsr fpchip    comes back only if the chip did not do it
+ pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ leau 14,s
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FDIV
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ ldd 12,s
+ std 20,s
+ leas 20,s
+ rts
+
+* ---- compare: op1 on stack, X->op2; result in A and CC (signed), X kept ----
+* 0:ret 2:op1[8]. 1, 0 or -1 like fpwrap.a. Very large, infinite and NaN
+* operands go to FPO9.
+_dcmpr: lda 2,s
+ anda #$7f
+ cmpa #$7f
+ beq dcmslo
+ lda ,x
+ anda #$7f
+ cmpa #$7f
+ beq dcmslo
+ lda 2,s
+ eora ,x
+ bmi dcmsgn
+* same sign: compare the magnitudes
+ ldd 2,s
+ cmpd ,x
+ bne dcmmag
+ ldd 4,s
+ cmpd 2,x
+ bne dcmmag
+ ldd 6,s
+ cmpd 4,x
+ bne dcmmag
+ ldd 8,s
+ cmpd 6,x
+ beq dcmzer
+dcmmag bhi dcmbig
+ tst ,x           op1 smaller: less, or greater if negative
+ bmi dcmpos
+dcmneg ldd ,s
+ std 8,s
+ leas 8,s
+ lda #$ff
+ rts
+dcmbig tst ,x
+ bmi dcmneg
+dcmpos ldd ,s
+ std 8,s
+ leas 8,s
+ lda #1
+ rts
+dcmzer ldd ,s
+ std 8,s
+ leas 8,s
+ clra
+ rts
+* opposite signs: +0 and -0 are equal
+dcmsgn lda 2,s
+ ora ,x
+ anda #$7f
+ ora 3,s
+ ora 4,s
+ ora 5,s
+ ora 6,s
+ ora 7,s
+ ora 8,s
+ ora 9,s
+ ora 1,x
+ ora 2,x
+ ora 3,x
+ ora 4,x
+ ora 5,x
+ ora 6,x
+ ora 7,x
+ beq dcmzer
+ tst 2,s
+ bmi dcmneg
+ bra dcmpos
+dcmslo pshs u,x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ leau 12,s
+ ldy 6,s
+ ldd 4,s
+ ldx #$0011
+ jsr [2,s]
+ fcb FCMP
+ tfr cc,a
+ ldy ,s
+ bita #$04
+ bne dcmeq
+ bita #$01
+ bne dcmgt
+ bita #$08
+ bne dcmlt
+dcmgt ldb #1
+ bra dcmsav
+dcmlt ldb #$ff
+ bra dcmsav
+dcmeq clrb
+dcmsav stb _flacc,y
+ ldx 6,s
+ ldu 8,s
+ ldd 10,s
+ std 18,s
+ leas 18,s
+ lda _flacc,y
+ rts
+
+* ---- monadic / conversions: X->operand (or D), result -> _flacc -------------
+* frame after 5 pushes: 0:databar 2:fpreg 4:&fpcb 6:&flacc 8:arg 10:ret
+* (_dtof and _ftod also save the caller's U: 10:caller U 12:ret)
+* _dneg - change the sign bit
+_dneg: ldd ,x
+ eora #$80
+ std _flacc,y
+ ldd 2,x
+ std _flacc+2,y
+ ldd 4,x
+ std _flacc+4,y
+ ldd 6,x
+ std _flacc+6,y
+ leax _flacc,y
+ rts
+
+* _itod, _utod - 16-bit int or unsigned in D -> double, always exact
+_itod: leax _flacc,y
+ clr ,x
+ tsta
+ bpl itd10
+ coma
+ comb
+ addd #1
+ pshs a
+ lda #$80
+ sta ,x
+ puls a
+ bra itd10
+_utod: leax _flacc,y
+ clr ,x
+itd10 clr 4,x
+ clr 5,x
+ clr 6,x
+ clr 7,x
+ cmpd #0
+ beq itdzer
+ pshs a
+ lda #$0e         exponent of bit 15, 1023+15 = $40E
+ sta 4,x
+ puls a
+itd20 tsta
+ bmi itd30
+ dec 4,x
+ aslb
+ rola
+ bra itd20
+* D = 1mmm mmmm mmmm mmmm. The 15 m bits go to the top of the fraction
+itd30 anda #$7f
+ lsra
+ rorb
+ ror 3,x
+ lsra
+ rorb
+ ror 3,x
+ lsra
+ rorb
+ ror 3,x
+ std 1,x          0000mmmm mmmmmmmm, the last 3 are in 3,x
+ lda 3,x
+ anda #$e0
+ sta 3,x
+* exponent $400 + 4,x, or $3FF when 4,x went below 0
+ ldb 4,x
+ clr 4,x
+ lda #$40
+ tstb
+ bpl itd40
+ lda #$3f
+itd40 ora ,x
+ sta ,x
+ aslb
+ aslb
+ aslb
+ aslb
+ orb 1,x
+ stb 1,x
+ rts
+itdzer std 1,x
+ clr 3,x
+ rts
+
+* _ltod - 32-bit long (X->) -> double.
+_ltod: pshs x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FFLTD
+ ldy ,s
+ ldx 6,s
+ leas 10,s
+ rts
+
+* _dtoi - double (X->) -> 16-bit int, returned in D.
+_dtoi: pshs x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ lda #CTLRZ
+ sta _fpcb,y
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FFIXS
+ ldy ,s
+ lda #CTLRN
+ sta _fpcb,y
+ ldd _flacc,y
+ leas 10,s
+ rts
+
+* _dtol - double (X->) -> 32-bit long, in _flacc (X returns -> _flacc).
+_dtol: pshs x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ lda #CTLRZ
+ sta _fpcb,y
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ jsr [2,s]
+ fcb FFIXD
+ ldy ,s
+ lda #CTLRN
+ sta _fpcb,y
+ ldx 6,s
+ leas 10,s
+ rts
+
+* _dtof - double (X->) -> single, in _flacc (4 bytes).  FMOV src=double dst=single.
+_dtof: pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ ldu #$0010
+ jsr [2,s]
+ fcb FMOV
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ leas 12,s
+ rts
+
+* _ftod - single (X->) -> double, in _flacc (8 bytes).  FMOV src=single dst=double.
+_ftod: pshs u,x
+ leax _flacc,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldx _fpreg,y
+ pshs x
+ pshs y
+ ldy 8,s
+ ldx 6,s
+ ldd 4,s
+ ldu #$0001
+ jsr [2,s]
+ fcb FMOV
+ ldy ,s
+ ldx 6,s
+ ldu 10,s
+ leas 12,s
+ rts
+
+* ---- in-place increment / decrement: X->value, *X = *X +/- 1 ----------------
+* frame after 5 pushes: 0:&fpcb 2:fpreg 4:databar 6:valptr 8:caller U 10:ret
+* (result buffer X = arg1 ptr U = the same in-place location)
+_dinc: pshs u,x
+ pshs y
+ ldx _fpreg,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldu 6,s
+ leay fpone,pcr
+ ldx 6,s
+ ldd ,s
+ jsr [2,s]
+ fcb FADD
+ ldy 4,s
+ ldx 6,s
+ ldu 8,s
+ leas 10,s
+ rts
+
+_ddec: pshs u,x
+ pshs y
+ ldx _fpreg,y
+ pshs x
+ leax _fpcb,y
+ pshs x
+ ldu 6,s
+ leay fpone,pcr
+ ldx 6,s
+ ldd ,s
+ jsr [2,s]
+ fcb FSUB
+ ldy 4,s
+ ldx 6,s
+ ldu 8,s
+ leas 10,s
+ rts
+
+* float in-place +/- 1: single precision (local single-precision FPCB)
+_finc: pshs u,x
+ pshs y
+ ldx _fpreg,y
+ pshs x
+ leax fpsngl,pcr
+ pshs x
+ ldu 6,s
+ leay fpones,pcr
+ ldx 6,s
+ ldd ,s
+ jsr [2,s]
+ fcb FADD
+ ldy 4,s
+ ldx 6,s
+ ldu 8,s
+ leas 10,s
+ rts
+
+_fdec: pshs u,x
+ pshs y
+ ldx _fpreg,y
+ pshs x
+ leax fpsngl,pcr
+ pshs x
+ ldu 6,s
+ leay fpones,pcr
+ ldx 6,s
+ ldd ,s
+ jsr [2,s]
+ fcb FSUB
+ ldy 4,s
+ ldx 6,s
+ ldu 8,s
+ leas 10,s
+ rts
+
+fpone  fcb $3f,$f0,$00,$00,$00,$00,$00,$00   IEEE double 1.0
+fpones fcb $3f,$80,$00,$00                    IEEE single 1.0
+fpsngl fcb $00,$00,$00,$00,$00,$00            single-precision FP control block
+
+ endsect
