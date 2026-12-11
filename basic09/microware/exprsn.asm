@@ -924,7 +924,7 @@ L400B subw TOSMN3,Y Q=Q-[2,y]
  comd
  addw #1
  adcd #0
-L4025 dec ,Y Drop exponent by 1
+L4025 eim #1,,Y Flip sign of result (DEC gave $FF, not 1)
  bra L404D
 Shift24 beq SkpSh24 Even byte, skip ahead
  ldb 2,X Get MSB of # to shift
